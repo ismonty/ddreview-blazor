@@ -116,6 +116,10 @@ public static class ClientScripts
                                and object_id('dbo.tblStaffDepartmentGroups', 'U') is not null
                                and object_id('dbo.tblCashAndSalesTimeEntriesConsolidatedTipOutAdjustments', 'U') is not null then 1 else 0 end as int) as Usable",
             "grant select on dbo.fn_TipsByEmployee to [{user}]; grant select on dbo.fn_CustomReport_TipsExportNew to [{user}]; grant select, insert, update, delete on dbo.tblTipPayrollSettings to [{user}]; grant select, insert, update, delete on dbo.tblTipPayrollExcludedDepartments to [{user}]; grant select, insert, update, delete on dbo.tblTipPayrollReceiptTypeFee to [{user}];  "),
+        new("021", "PayCor import file: dbo.fn_CustomReport_PayCorImport and the hand-entered lines table dbo.tblPayrollExtraLines (nothing existing is changed)", "ClientScripts/021_client_paycor_import.sql",
+            @"select cast(case when object_id('dbo.fn_CustomReport_PayCorImport', 'TF') is not null and object_id('dbo.tblPayrollExtraLines', 'U') is not null then 1 else 0 end as int) as Present,
+                     cast(case when object_id('dbo.fn_TipsByEmployee', 'IF') is not null and object_id('dbo.fn_LaborPayrollExportByDate3') is not null then 1 else 0 end as int) as Usable",
+            "grant select on dbo.fn_CustomReport_PayCorImport to [{user}]; grant select, insert, update, delete on dbo.tblPayrollExtraLines to [{user}];  "),
     ];
 }
 
