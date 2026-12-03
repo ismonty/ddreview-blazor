@@ -1,0 +1,171 @@
+@page "/payroll/extra-lines"
+@attribute [Authorize]
+@using System.Globalization
+@using DDReview.Core.Features
+@using DDReview.Core.Gl
+@using DDReview.Core.Tenancy
+@using DDReview.Payroll.Tips
+@inject UserContextService Users
+@inject PayrollExtraLinesService Svc
+@inject FeatureService Features
+
+<PageTitle>MontySoft DD Review™</PageTitle>
+<h1>Extra Pay Lines for the PayCor Import</h1>
+
+@if (ctx is null) { <p>Loading…</p> }
+else if (!allowed) { <p class="error">You are not authorized for this page.</p> }
+else
+{
+    <p><a href="/payroll">Back to Payroll</a> · <a href="/payroll/tips">Tip Report</a> · <a href="/reports/custom">Exports</a></p>
+    <p class="muted">Lines the system cannot work out for a pay period: hours codes (V, S), amount codes (DCL, EVNGWKPREM, TPO, SVCTP, COM) and deductions (UNIFORMPUR, AD2, ATR). They are added to the PayCor Import export for the period ending on the date below.</p>
+    <div class="filters">
+        <label>Store
+            <select value="@storeId" @onchange="OnStoreChanged">
+                <option value="0">Select a store</option>
+                @foreach (var s in stores) { <option value="@s.StoreId">@s.StoreNumber – @s.StoreName</option> }
+            </select></label>
+        <label>Period Ending <input type="date" value="@periodEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" @onchange="OnDateChanged" /></label>
+        <button type="button" @onclick="LoadAsync" disabled="@(busy || storeId == 0)">Load</button>
+    </div>
+    @if (loaded)
+    {
+        <p>
+            <button type="button" @onclick="CopyPreviousAsync" disabled="@busy">Copy Lines From the Previous Period</button>
+            <button type="button" @onclick="AddRow">Add a Line</button>
+        </p>
+        <table class="sales">
+            <thead><tr><th>Employee Number</th><th>Employee</th><th>Type</th><th>Code</th><th class="n">Amount</th><th>Department</th><th>Note</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var r in rows)
+                {
+                    <tr class="@(unknown.Contains(r.PayrollId) ? "warn" : null)">
+                        <td><input type="number" min="1" @bind="r.PayrollId" @bind:after="Recheck" /></td>
+                        <td>@(unknown.Contains(r.PayrollId) ? "Not an employee of this store" : r.EmployeeName)</td>
+                        <td><select @bind="r.Type"><option value="H">Hours</option><option value="A">Amount</option><option value="D">Deduction</option></select></td>
+                        <td><input type="text" maxlength="20" @bind="r.Code" @bind:after="() => r.Type = PayrollExtraLinesService.InferType(r.Code)" /></td>
+                        <td class="n"><input type="number" step="0.01" @bind="r.Amount" /></td>
+                        <td><input type="text" maxlength="20" size="6" @bind="r.Department" /></td>
+                        <td><input type="text" maxlength="200" @bind="r.Note" /></td>
+                        <td><button type="button" @onclick="() => rows.Remove(r)">Remove</button></td>
+                    </tr>
+                }
+                @if (rows.Count == 0) { <tr><td colspan="8" class="muted">No lines for this period.</td></tr> }
+            </tbody>
+        </table>
+        <p><button type="button" @onclick="SaveAsync" disabled="@busy">@(busy ? "Saving…" : "Save")</button> @if (saved) { <span>Saved @rows.Count line@(rows.Count == 1 ? "" : "s").</span> }</p>
+
+        <h2>Paste Rows</h2>
+        <p class="muted">Paste rows from a spreadsheet: employee number, code, amount, and optionally the department (tab or comma separated). They are added to the table above; nothing is saved until you press Save.</p>
+        <textarea rows="6" cols="60" @bind="pasteText" @bind:event="oninput"></textarea>
+        <p><button type="button" @onclick="Paste">Add Pasted Rows</button></p>
+        @foreach (var e in pasteErrors) { <p class="error">@e</p> }
+    }
+    @if (note is not null) { <p>@note</p> }
+    @if (error is not null) { <p class="error" role="alert">@error</p> }
+}
+
+@code {
+    private sealed class Row
+    {
+        public long PayrollId; public char Type = 'A'; public string Code = ""; public decimal Amount; public string? Department; public string? Note; public string? EmployeeName;
+        public ExtraLine ToLine() => new(PayrollId, Type, Code, Amount, Department, Note);
+        public static Row From(ExtraLine l) => new() { PayrollId = l.PayrollId, Type = l.Type, Code = l.Code, Amount = l.Amount, Department = l.Department, Note = l.Note, EmployeeName = l.EmployeeName };
+    }
+
+    private DDReview.Web.UserContext? ctx;
+    private bool allowed, busy, loaded, saved;
+    private IReadOnlyList<StoreInfo> stores = [];
+    private int storeId;
+    private DateOnly periodEnd = DateOnly.FromDateTime(DateTime.Today);
+    private List<Row> rows = [];
+    private HashSet<long> unknown = [];
+    private string pasteText = "";
+    private List<string> pasteErrors = [];
+    private string? error, note;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ctx = await Users.GetAsync();
+        if (ctx is null) return;
+        allowed = await Features.IsEnabledAsync(ctx.ClientConnectionString, ctx.Access, WebFeature.ConsolidatedPayroll);
+        if (!allowed) return;
+        stores = await StoreLookup.LoadAuthorizedAsync(ctx.ClientConnectionString, ctx.Access, ReportKind.Payroll);
+    }
+
+    private IReadOnlySet<int> Authorized => stores.Select(s => s.StoreId).ToHashSet();
+
+    private void OnStoreChanged(ChangeEventArgs e) { storeId = int.TryParse(e.Value?.ToString(), out var id) ? id : 0; loaded = false; saved = false; note = error = null; }
+    private void OnDateChanged(ChangeEventArgs e) { if (DateOnly.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var d)) { periodEnd = d; loaded = false; saved = false; note = error = null; } }
+
+    private async Task LoadAsync()
+    {
+        if (busy || ctx is null || storeId == 0) return;
+        busy = true; error = note = null; saved = false;
+        try
+        {
+            await Features.RequireAsync(ctx.ClientConnectionString, ctx.Access, WebFeature.ConsolidatedPayroll);
+            rows = (await Svc.LoadAsync(ctx.ClientConnectionString, Authorized, storeId, periodEnd)).Select(Row.From).ToList();
+            loaded = true;
+            await Recheck();
+        }
+        catch (UnauthorizedAccessException ex) { error = ex.Message; }
+        catch (Microsoft.Data.SqlClient.SqlException) { error = "The lines could not be read. Check that script 021 has been applied and the database login may read dbo.tblPayrollExtraLines."; }
+        finally { busy = false; }
+    }
+
+    private async Task CopyPreviousAsync()
+    {
+        if (busy || ctx is null) return;
+        busy = true; error = note = null; saved = false;
+        try
+        {
+            var (date, lines) = await Svc.PreviousAsync(ctx.ClientConnectionString, Authorized, storeId, periodEnd);
+            if (date is null) note = "There is no earlier period with saved lines for this store.";
+            else
+            {
+                rows.AddRange(lines.Select(Row.From));
+                note = $"Added {lines.Count} line{(lines.Count == 1 ? "" : "s")} from the period ending {date:MM/dd/yyyy}. Check the amounts, then press Save.";
+                await Recheck();
+            }
+        }
+        catch (UnauthorizedAccessException ex) { error = ex.Message; }
+        catch (Microsoft.Data.SqlClient.SqlException) { error = "The earlier lines could not be read."; }
+        finally { busy = false; }
+    }
+
+    private void AddRow() { rows.Add(new Row()); saved = false; }
+
+    private void Paste()
+    {
+        var p = PayrollExtraLinesService.Parse(pasteText);
+        rows.AddRange(p.Lines.Select(l => Row.From(l)));
+        pasteErrors = p.Errors.ToList();
+        if (p.Lines.Count > 0 && p.Errors.Count == 0) pasteText = "";
+        saved = false;
+        _ = Recheck();
+    }
+
+    private async Task Recheck()
+    {
+        if (ctx is null || storeId == 0) return;
+        try { unknown = (await Svc.UnknownEmployeesAsync(ctx.ClientConnectionString, Authorized, storeId, rows.Select(r => r.PayrollId))).ToHashSet(); }
+        catch (Microsoft.Data.SqlClient.SqlException) { unknown = []; }
+        StateHasChanged();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (busy || ctx is null || !loaded) return;
+        busy = true; error = note = null; saved = false;
+        try
+        {
+            await Features.RequireAsync(ctx.ClientConnectionString, ctx.Access, WebFeature.ConsolidatedPayroll);
+            await Svc.SaveAsync(ctx.ClientConnectionString, Authorized, storeId, periodEnd, rows.Select(r => r.ToLine()).ToList());
+            saved = true;
+            if (unknown.Count > 0) note = $"{unknown.Count} employee number{(unknown.Count == 1 ? " is" : "s are")} not an employee of this store. The lines were saved; check them.";
+        }
+        catch (Exception ex) when (ex is ArgumentException or UnauthorizedAccessException) { error = ex.Message; }
+        catch (Microsoft.Data.SqlClient.SqlException) { error = "The lines could not be saved. Check that the database login may change dbo.tblPayrollExtraLines."; }
+        finally { busy = false; }
+    }
+}
