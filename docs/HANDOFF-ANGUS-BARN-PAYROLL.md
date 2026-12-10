@@ -10,7 +10,7 @@ Make the Blazor app (`ismonty/ddreview-blazor`) produce payroll for one very lar
 
 ## Standing instructions from the owner
 
-- **Never modify existing database objects** (Access keeps using them). Add new numbered, idempotent scripts in `/sql`, register each in `src/DDReview.Core/Updater/ClientScripts.cs` and `DDReview.Core.csproj` (embedded), add grants to `sql/004_client_grant_procedure.sql`, and a test. Numbering is shared with central scripts (005, 006, 008, 009 exist); the last client script is **020**.
+- **Never modify existing database objects** (Access keeps using them). Add new numbered, idempotent scripts in `/sql`, register each in `src/DDReview.Core/Updater/ClientScripts.cs` and `DDReview.Core.csproj` (embedded), add grants to `sql/004_client_grant_procedure.sql`, and a test. Numbering is shared with central scripts (005, 006, 008, 009 exist); the last client script is **021**.
 - Stay with the older functions for the ADP export for now ("it's a mess; it's my mess"). The consolidated features are for this one client only. PayCor comes through the custom report functions.
 - **Join rule:** a join between tables that both have `StoreID` must include `StoreID` (receipt types are per store and a past store switch left duplicate IDs; a join on ReceiptTypeID alone doubles rows).
 - **SQL Server 2012 for now** (compat 110: no `STRING_SPLIT`, no `CREATE OR ALTER`). A restored copy will run on a newer server; schema scripts are passed to it by DDReviewService. Both servers are Express. SQL that writes user-entered data needs a mirroring plan (see MIRRORING-NOTES).

@@ -9,9 +9,9 @@ public class TipsByEmployeeScriptTests
     static string Sql() => ClientScripts.All.Single(x => x.Id == "020").ReadSql();
 
     [Fact]
-    public void Script_is_registered_last_and_embedded()
+    public void Script_is_registered_and_embedded()
     {
-        Assert.Equal("020", ClientScripts.All[^1].Id);
+        Assert.Contains(ClientScripts.All, x => x.Id == "020");
         Assert.Contains("fn_TipsByEmployee", Sql());
     }
 

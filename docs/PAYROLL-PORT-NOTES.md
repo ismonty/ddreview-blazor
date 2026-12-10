@@ -92,3 +92,12 @@ Vicky St Clair (the client's payroll authority) is the authority on the tip rule
 - The settings page is for administrators with the consolidated payroll feature. It shows only the user's authorized stores and only accepts departments and receipt types of the chosen store.
 - `tblStaffDepartments.ExcludeFromPayrollCalculations` exists but the old consolidated objects ignore it, so the new function does too. If Vicky's figures need it, use the exclusion table or revisit.
 - These tables are user-entered, so they belong in the mirroring list in `docs/MIRRORING-NOTES.md`.
+
+## PayCor import (script 021)
+
+- `dbo.fn_CustomReport_PayCorImport(@StoreIDList, @Start, @End)` returns the whole final PayCor file with its 30 columns (only nine are ever filled): `AB HRS` (one line per row of `fn_LaborPayrollExportByDate3`, the same rows the ADP hours file holds), `OTT` (overtime summed by employee, department and rate, at the base rate), `CTP`/`CCT`/`SVC` from `fn_TipsByEmployee` rounded to the cent, and the hand-entered lines below.
+- `dbo.tblPayrollExtraLines` holds what the old Paycom conversion workbook took from its Source 3 and Source 4 tabs: hours lines (`V`, `S`), amount lines (`DCL`, `EVNGWKPREM`, `TPO`, `SVCTP`, `COM`) and deductions (`UNIFORMPUR`, `AD2`, `ATR`), keyed by store, period end date and employee. There is no screen for it yet.
+- The workbook took the service charge out of CCT with a second, negative CCT line. `fn_TipsByEmployee` keeps the service charge out of CCT to begin with, so the function writes no offsetting line; the net per employee is the same. Amounts are rounded to the cent (the hand-made file carried up to four decimals on 160 lines).
+- Not carried over: double-time and split-shift lines (the 11/15/2026 file has none), and the hand edits found in that period (the +65.00 CTP for 99079, the -3.62 AB HRS and -13.07 OTT lines for 85089, three hand-edited employees in the tips rows). Those need a place to be entered, which the extra-lines screen should give.
+- Employee numbers are not checked against the hours list yet (the hand-made file had a wrong number on one SVC line and a missing digit on one TPO line).
+- Written without a live database: the first check is the 11/2/2026 to 11/15/2026 period on the restored copy, line by line against `Paycor_Import_ppe111526.csv`.
